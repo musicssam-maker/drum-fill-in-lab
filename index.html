@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>드럼 필인 연구소</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    body { font-family: 'Pretendard', sans-serif; background-color: #f3f4f6; }
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
+    
+    /* 카드 디자인 */
+    .rhythm-card {
+      transition: all 0.2s ease-in-out;
+    }
+    .rhythm-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    }
+    .active-card {
+      border: 2px solid #3b82f6;
+      background-color: #eff6ff;
+    }
+    .playing-card {
+      border: 2px solid #10b981;
+      background-color: #d1fae5;
+      transform: scale(1.02);
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    // --- 데이터 정의 ---
+    const RHYTHM_PATTERNS = {
+      basic: [
+        { id: 'p1', vocal: ['따', '안'], vocalPos: [0, 0.5], hands: ['R(L)'], handPos: [0], length: 1, hits: [0], defaultInst: 'snare' },
+        { id: 'p2', vocal: ['딴', '딴'], vocalPos: [0, 0.5], hands: ['R', 'L'], handPos: [0, 0.5], length: 1, hits: [0, 0.5], defaultInst: 'snare' },
+        { id: 'p3', vocal: ['따', '다', '다', '다'], vocalPos: [0, 0.25, 0.5, 0.75], hands: ['R', 'L', 'R', 'L'], handPos: [0, 0.25, 0.5, 0.75], length: 1, hits: [0, 0.25, 0.5, 0.75], defaultInst: 'snare' },
+        { id: 'p4', vocal: ['딴', '따', '다'], vocalPos: [0, 0.5, 0.75], hands: ['R', 'R', 'L'], handPos: [0, 0.5, 0.75], length: 1, hits: [0, 0.5, 0.75], defaultInst: 'snare' },
+        { id: 'p5', vocal: ['따', '다', '단'], vocalPos: [0, 0.25, 0.5], hands: ['R', 'L', 'R'], handPos: [0, 0.25, 0.5], length: 1, hits: [0, 0.25, 0.5], defaultInst: 'snare' },
+        { id: 'p6', vocal: ['플램'], vocalPos: [0], hands: ['lR'], handPos: [0], length: 1, hits: [0], defaultInst: 'snare', isFlam: true }
+      ],
+      rest: [
+        { id: 'r2', vocal: ['(1박 쉼)'], vocalPos: [0.5], length: 1, hits: [], defaultInst: 'none' }
+      ]
+    };
+
+    const INSTRUMENTS = [
+      { id: 'none', name: '소리 없음' },
+      { id: 'kick', name: '베이스 드럼' },
+      { id: 'snare', name: '스네어 드럼' },
+      { id: 'hihat_c', name: '하이햇 클로즈' },
+      { id: 'hihat_o', name: '하이햇 오픈' },
+      { id: 'crash', name: '크래시 심벌' },
+      { id: 'ride', name: '라이드 심벌' },
+      { id: 'tom1', name: '탐1' },
+      { id: 'tom2', name: '탐2' },
+      { id: 'tom_f', name: '플로어 탐' },
+      { id: 'rimshot', name: '림샷(크로스스틱)' }
+    ];
+
+    const INTENTIONS = [
+      { 
+        id: 'build', 
+        text: '점점 고조되는 느낌을 주기 위해', 
+        recommend: '💡 추천 리듬: 뒤로 갈수록 16분음표(따다다다)를 많이 사용하여 속도감을 높여보세요! 악기도 스네어에서 탐탐으로 이동하면 좋습니다.' 
+      },
+      { 
+        id: 'change', 
+        text: '곡의 분위기가 웅장하게 바뀌는 것을 알리기 위해', 
+        recommend: '💡 추천 리듬: 마지막 4번째 박자에 크래시 심벌(챙)과 베이스 드럼(쿵)을 동시에 배치하여 다음 파트(예뻤어~)의 시작을 강렬하게 예고해보세요!' 
+      },
+      { 
+        id: 'rhythm', 
+        text: '독특한 엇박자 리듬으로 포인트를 주기 위해', 
+        recommend: '💡 추천 리듬: 쉼표를 적극적으로 활용해보세요! 정박(1, 2, 3, 4)을 비워두고 엇박에 스네어나 하이햇 오픈을 넣으면 그루브가 살아납니다.' 
+      },
+      { 
+        id: 'space', 
+        text: '잠시 연주를 멈춰 극적인 긴장감을 만들기 위해', 
+        recommend: '💡 추천 리듬: 1~2번째 박자를 모두 쉼표로 비워두고, 3번째나 4번째 박자에만 짧고 강한 타격(플램, 림샷 등)을 하나만 넣어보세요.' 
+      }
+    ];
+
+    // --- Web Audio API Synth ---
+    class DrumSynth {
+      constructor() {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 0.8;
+        this.masterGain.connect(this.ctx.destination);
+      }
+
+      resume() {
+        if(this.ctx.state === 'suspended') this.ctx.resume();
+      }
+
+      playTone(freq, time, duration, vol, type = 'sine') {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.frequency.setValueAtTime(freq, time);
+        
+        gain.gain.setValueAtTime(vol, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+        
+        osc.start(time);
+        osc.stop(time + duration);
+      }
+
+      playNoise(time, duration, vol, filterFreq) {
+        const bufferSize = this.ctx.sampleRate * duration;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.value = filterFreq;
+
+        const gain = this.ctx.createGain();
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain);
+
+        gain.gain.setValueAtTime(vol, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+        noise.start(time);
+      }
+
+      playCymbal(time, duration, vol, freqs) {
+        const gain = this.ctx.createGain();
+        gain.connect(this.masterGain);
+        gain.gain.setValueAtTime(vol, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+        const bandpass = this.ctx.createBiquadFilter();
+        bandpass.type = 'bandpass';
+        bandpass.frequency.value = 8000;
+        bandpass.connect(gain);
+
+        const highpass = this.ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 5000;
+        highpass.connect(bandpass);
+
+        freqs.forEach(freq => {
+          const osc = this.ctx.createOscillator();
+          osc.type = 'square';
+          osc.frequency.value = freq;
+          osc.connect(highpass);
+          osc.start(time);
+          osc.stop(time + duration);
+        });
+        
+        // 심벌의 쉬익 거리는 질감을 위해 노이즈 추가
+        this.playNoise(time, duration, vol * 0.4, 4000);
+      }
+
+      play(instId, time) {
+        switch(instId) {
+          case 'kick':
+            {
+              const osc = this.ctx.createOscillator();
+              const gain = this.ctx.createGain();
+              osc.connect(gain);
+              gain.connect(this.masterGain);
+              
+              osc.frequency.setValueAtTime(150, time);
+              osc.frequency.exponentialRampToValueAtTime(40, time + 0.1);
+              osc.frequency.exponentialRampToValueAtTime(0.01, time + 0.5);
+              
+              gain.gain.setValueAtTime(1, time);
+              gain.gain.exponentialRampToValueAtTime(0.01, time + 0.5);
+              
+              osc.start(time);
+              osc.stop(time + 0.5);
+            }
+            break;
+          case 'snare':
+            this.playTone(250, time, 0.2, 0.8, 'triangle');
+            this.playNoise(time, 0.2, 0.8, 1000);
+            break;
+          case 'hihat_c':
+            this.playNoise(time, 0.05, 0.5, 5000);
+            break;
+          case 'hihat_o':
+            this.playNoise(time, 0.3, 0.6, 5000);
+            break;
+          case 'crash':
+            this.playCymbal(time, 1.5, 0.8, [300, 500, 800, 1200]);
+            break;
+          case 'ride':
+            this.playCymbal(time, 0.5, 0.5, [400, 600, 1000]);
+            break;
+          case 'tom1':
+          case 'tom2':
+          case 'tom_f':
+            {
+              const isTom1 = instId === 'tom1';
+              const isTom2 = instId === 'tom2';
+              const baseFreq = isTom1 ? 250 : isTom2 ? 180 : 100;
+              
+              const osc = this.ctx.createOscillator();
+              const gain = this.ctx.createGain();
+              osc.connect(gain);
+              gain.connect(this.masterGain);
+              
+              osc.frequency.setValueAtTime(baseFreq * 1.5, time);
+              osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.1);
+              osc.frequency.exponentialRampToValueAtTime(0.01, time + 0.6);
+              
+              gain.gain.setValueAtTime(1, time);
+              gain.gain.exponentialRampToValueAtTime(0.01, time + 0.5);
+              
+              osc.start(time);
+              osc.stop(time + 0.6);
+              
+              // 타격감(어택)을 위해 짧은 노이즈 추가
+              this.playNoise(time, 0.05, 0.3, 1000);
+            }
+            break;
+          case 'rimshot':
+            {
+              const osc = this.ctx.createOscillator();
+              const gain = this.ctx.createGain();
+              osc.connect(gain);
+              gain.connect(this.masterGain);
+              
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime(1500, time);
+              osc.frequency.exponentialRampToValueAtTime(500, time + 0.04);
+              
+              gain.gain.setValueAtTime(1.2, time);
+              gain.gain.exponentialRampToValueAtTime(0.01, time + 0.04);
+              
+              osc.start(time);
+              osc.stop(time + 0.04);
+              
+              this.playNoise(time, 0.02, 0.8, 3000);
+            }
+            break;
+        }
+      }
+    }
+
+    const synth = new DrumSynth();
+
+    // --- 다이내믹 구음 생성 함수 ---
+    const getDynamicVocalArray = (card) => {
+      if (card.hits.length === 0) return card.vocal; // 쉼표
+
+      return card.vocal.map((v, i) => {
+         const vPos = card.vocalPos[i];
+         let hitIdx = 0;
+         for(let h=0; h<card.hits.length; h++) {
+           if(card.hits[h] <= vPos + 0.01) {
+             hitIdx = h;
+           }
+         }
+         const instId = card.selectedInsts[hitIdx];
+         
+         if (v === '안') {
+            if(instId === 'kick') return '웅';
+            if(instId === 'hihat_c' || instId === 'hihat_o') return '이';
+            if(instId.startsWith('tom')) return '우';
+            if(instId === 'crash') return '앵';
+            if(instId === 'ride') return '잉';
+            return '안';
+         }
+
+         const hasBatchim = v.endsWith('ㄴ') || v === '플램'; 
+         switch(instId) {
+           case 'kick': return '쿵'; 
+           case 'hihat_c':
+           case 'hihat_o': return hasBatchim ? '칫' : '치';
+           case 'tom1':
+           case 'tom2':
+           case 'tom_f': return hasBatchim ? '둥' : '두';
+           case 'crash': return '챙';
+           case 'ride': return '팅';
+           case 'rimshot': return '딱';
+           default: return v;
+         }
+      });
+    };
+
+    // --- DrumScore 악보 컴포넌트 ---
+    const DrumScore = ({ slots, playingIndex, removeCard, playRhythm, isPlaying, bpm, setBpm, totalBeats, resetCards }) => {
+      const lines = [40, 50, 60, 70, 80];
+      const startX = 120;
+      const beatWidth = 140;
+      
+      const getInstY = (instId) => {
+        switch(instId) {
+          case 'crash': return 20; // 덧줄
+          case 'hihat_c':
+          case 'hihat_o': return 30; // 맨 윗줄 위 칸 (이미지 반영)
+          case 'ride': return 40; // 맨 윗줄 (이미지 반영)
+          case 'tom1': return 45; // 넷째 칸 (위에서 첫째 칸)
+          case 'tom2': return 50; // 넷째 줄
+          case 'snare': return 55; // 셋째 칸
+          case 'rimshot': return 55; // 셋째 칸 (스네어 위치)
+          case 'tom_f': return 65; // 둘째 칸
+          case 'kick': return 75; // 첫째 칸 (아래서 첫째 칸)
+          default: return 55;
+        }
+      };
+
+      const getHeadType = (instId) => {
+        if(instId === 'crash') return 'crash-head';
+        if(instId === 'ride') return 'asterisk';
+        if(instId === 'hihat_c' || instId === 'rimshot') return 'cross';
+        if(instId === 'hihat_o') return 'hihat-open';
+        if(instId === 'none') return 'rest';
+        return 'normal';
+      };
+
+      const renderNoteHead = (x, y, type, color) => {
+        if(type === 'normal') return <ellipse cx={x} cy={y} rx={6.5} ry={4.5} transform={`rotate(-25 ${x} ${y})`} fill={color} />;
+        if(type === 'diamond') return <polygon points={`${x},${y-6} ${x+6},${y} ${x},${y+6} ${x-6},${y}`} fill={color} />;
+        if(type === 'cross') return <path d={`M${x-5},${y-5} L${x+5},${y+5} M${x-5},${y+5} L${x+5},${y-5}`} stroke={color} strokeWidth="2.5" />;
+        if(type === 'hihat-open') return (
+          <g>
+            <path d={`M${x-5},${y-5} L${x+5},${y+5} M${x-5},${y+5} L${x+5},${y-5}`} stroke={color} strokeWidth="2.5" />
+            <circle cx={x} cy={y-10} r={4} fill="none" stroke={color} strokeWidth="1.5" />
+          </g>
+        );
+        if(type === 'asterisk') return (
+          <g>
+            <path d={`M${x-5},${y-5} L${x+5},${y+5} M${x-5},${y+5} L${x+5},${y-5} M${x-7},${y} L${x+7},${y}`} stroke={color} strokeWidth="2" />
+          </g>
+        );
+        if(type === 'crash-head') return (
+          <g>
+            <line x1={x-14} y1={y} x2={x+14} y2={y} stroke={color} strokeWidth="2" />
+            <circle cx={x} cy={y} r={6} fill="none" stroke={color} strokeWidth="2" />
+            <path d={`M${x-4},${y-4} L${x+4},${y+4} M${x-4},${y+4} L${x+4},${y-4}`} stroke={color} strokeWidth="2" />
+          </g>
+        );
+        return null;
+      };
+
+      return (
+        <div className="sticky top-4 z-50 bg-white/95 backdrop-blur p-4 rounded-xl shadow-lg border border-gray-200 mb-8 transition-all duration-300 flex flex-col items-center">
+          <div className="overflow-x-auto w-full flex justify-center mb-3">
+            <svg width="700" height="140" viewBox="0 0 700 140" style={{ minWidth: '600px' }}>
+              {/* 5선 */}
+            {lines.map(y => <line key={y} x1="20" y1={y} x2="680" y2={y} stroke="#cbd5e1" strokeWidth="1" />)}
+            
+            {/* 세로줄 (시작과 끝) */}
+            <line x1="20" y1={40} x2="20" y2={80} stroke="#334155" strokeWidth="2" />
+            <line x1="680" y1={40} x2="680" y2={80} stroke="#334155" strokeWidth="3" />
+            <line x1="673" y1={40} x2="673" y2={80} stroke="#334155" strokeWidth="1" />
+            
+            {/* 타악기표 */}
+            <rect x="35" y="50" width="4" height="20" fill="#334155" />
+            <rect x="45" y="50" width="4" height="20" fill="#334155" />
+            
+            {/* 4/4 박자 */}
+            <text x="65" y="58" fontSize="22" fontWeight="bold" fontFamily="serif" fill="#334155">4</text>
+            <text x="65" y="78" fontSize="22" fontWeight="bold" fontFamily="serif" fill="#334155">4</text>
+
+            {/* 마디 구분선 (점선) */}
+            {[1,2,3].map(i => (
+              <line key={i} x1={startX + i*beatWidth} y1={40} x2={startX + i*beatWidth} y2={80} stroke="#e2e8f0" strokeWidth="1" strokeDasharray="4 4" />
+            ))}
+
+            {/* 음표 렌더링 */}
+            {slots.map((slot, beatIdx) => {
+              const curX = startX + beatIdx * beatWidth;
+
+              if (slot === null) {
+                return (
+                  <g key={`empty-${beatIdx}`}>
+                    <rect x={curX+15} y={35} width={beatWidth-30} height={50} fill="#f8fafc" stroke="#e2e8f0" strokeWidth="2" strokeDasharray="4 4" rx="8" />
+                    <text x={curX + beatWidth/2} y={65} textAnchor="middle" fill="#cbd5e1" fontSize="14" fontWeight="bold">{beatIdx + 1}번째 박</text>
+                  </g>
+                );
+              }
+
+              if (slot.isExtension) return null;
+
+              const card = slot;
+              const isPlaying = playingIndex === beatIdx;
+              const cColor = isPlaying ? "#10b981" : "#1e293b";
+              
+              let renderEl = null;
+
+              if (card.hits.length === 0) { // 쉼표
+                if (card.length === 1) { // 4분 쉼표
+                  renderEl = <path d={`M${curX+60},42 L${curX+70},50 L${curX+58},60 L${curX+67},68 C${curX+55},80 ${curX+52},70 ${curX+60},65`} stroke={cColor} strokeWidth="3.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+                } else if (card.length === 2) { // 2분 쉼표
+                  renderEl = <rect x={curX + beatWidth - 10} y={52} width={20} height={8} fill={cColor} />;
+                }
+              } else { // 음표
+                 const notes = card.hits.map((hitOffset, hIdx) => {
+                   const nx = curX + hitOffset * beatWidth + 20; 
+                   const inst = card.selectedInsts[hIdx] || 'snare';
+                   const ny = getInstY(inst);
+                   const head = getHeadType(inst);
+                   const isKick = inst === 'kick';
+                   const stemDir = isKick ? 1 : -1; 
+                   const endY = isKick ? ny + 30 : ny - 30;
+                   const stemX = isKick ? nx - 5 : nx + 5;
+
+                   return { nx, ny, head, stemX, endY, stemDir, isKick, hitOffset };
+                 });
+
+                 renderEl = (
+                   <g className="transition-colors duration-200">
+                     {notes.map((n, i) => (
+                       <g key={i}>
+                         {card.isFlam && n.hitOffset === 0 && (() => {
+                            const gx = n.nx - 16;
+                            const gy = n.ny;
+                            const gStemX = gx + 4;
+                            const gStemY1 = gy;
+                            const gStemY2 = gy - 20;
+                            return (
+                              <g>
+                                <ellipse cx={gx} cy={gy} rx={4.5} ry={3} transform={`rotate(-25 ${gx} ${gy})`} fill={cColor} />
+                                {/* 기둥 */}
+                                <line x1={gStemX} y1={gStemY1} x2={gStemX} y2={gStemY2} stroke={cColor} strokeWidth="1.5" />
+                                {/* 8분음표 깃발 */}
+                                <path d={`M${gStemX},${gStemY2} Q${gStemX+6},${gStemY2+3} ${gStemX+5},${gStemY2+12}`} fill="none" stroke={cColor} strokeWidth="1.5" />
+                                {/* 꾸밈음 빗금 */}
+                                <line x1={gStemX-5} y1={gStemY2+9} x2={gStemX+10} y2={gStemY2-3} stroke={cColor} strokeWidth="1.5" />
+                                {/* 이음줄 */}
+                                <path d={`M${gx+2},${gy+4} Q${gx+8},${gy+12} ${n.nx-2},${n.ny+4}`} fill="none" stroke={cColor} strokeWidth="1.5"/>
+                              </g>
+                            );
+                         })()}
+                         {renderNoteHead(n.nx, n.ny, n.head, cColor)}
+                         <line x1={n.stemX} y1={n.ny + (n.stemDir * 4)} x2={n.stemX} y2={n.endY} stroke={cColor} strokeWidth="1.5" />
+                       </g>
+                     ))}
+                     
+                     {/* 빔 연결 로직 (기존과 동일) */}
+                     {(() => {
+                       const handNotes = notes.filter(n => !n.isKick);
+                       if(handNotes.length > 1) {
+                          const first = handNotes[0];
+                          const last = handNotes[handNotes.length - 1];
+                          const beamY = Math.min(...handNotes.map(n => n.endY)); 
+                          const extensions = handNotes.map((n, i) => <line key={'ext'+i} x1={n.stemX} y1={n.endY} x2={n.stemX} y2={beamY} stroke={cColor} strokeWidth="1.5" />);
+                          const mainBeam = <line x1={first.stemX} y1={beamY} x2={last.stemX} y2={beamY} stroke={cColor} strokeWidth="4" />;
+                          
+                          let subBeams = [];
+                          if (card.id === 'p3') {
+                             subBeams.push(<line key="sub1" x1={first.stemX} y1={beamY+6} x2={last.stemX} y2={beamY+6} stroke={cColor} strokeWidth="4" />);
+                          } else if (card.id === 'p4') {
+                             const mid = handNotes.find(n => n.hitOffset === 0.5);
+                             if(mid && last) subBeams.push(<line key="sub2" x1={mid.stemX} y1={beamY+6} x2={last.stemX} y2={beamY+6} stroke={cColor} strokeWidth="4" />);
+                          } else if (card.id === 'p5') {
+                             const mid = handNotes.find(n => n.hitOffset === 0.25);
+                             if(first && mid) subBeams.push(<line key="sub3" x1={first.stemX} y1={beamY+6} x2={mid.stemX} y2={beamY+6} stroke={cColor} strokeWidth="4" />);
+                          }
+                          return <g>{extensions}{mainBeam}{subBeams}</g>;
+                       }
+                       return null;
+                     })()}
+
+                     {(() => {
+                       const kickNotes = notes.filter(n => n.isKick);
+                       if(kickNotes.length > 1) {
+                          const first = kickNotes[0];
+                          const last = kickNotes[kickNotes.length - 1];
+                          const beamY = Math.max(...kickNotes.map(n => n.endY)); 
+                          const extensions = kickNotes.map((n, i) => <line key={'kext'+i} x1={n.stemX} y1={n.endY} x2={n.stemX} y2={beamY} stroke={cColor} strokeWidth="1.5" />);
+                          const mainBeam = <line x1={first.stemX} y1={beamY} x2={last.stemX} y2={beamY} stroke={cColor} strokeWidth="4" />;
+                          
+                          let subBeams = [];
+                          if (card.id === 'p3') {
+                             subBeams.push(<line key="ksub1" x1={first.stemX} y1={beamY-6} x2={last.stemX} y2={beamY-6} stroke={cColor} strokeWidth="4" />);
+                          } else if (card.id === 'p4') {
+                             const mid = kickNotes.find(n => n.hitOffset === 0.5);
+                             if(mid && last) subBeams.push(<line key="ksub2" x1={mid.stemX} y1={beamY-6} x2={last.stemX} y2={beamY-6} stroke={cColor} strokeWidth="4" />);
+                          } else if (card.id === 'p5') {
+                             const mid = kickNotes.find(n => n.hitOffset === 0.25);
+                             if(first && mid) subBeams.push(<line key="ksub3" x1={first.stemX} y1={beamY-6} x2={mid.stemX} y2={beamY-6} stroke={cColor} strokeWidth="4" />);
+                          }
+                          return <g>{extensions}{mainBeam}{subBeams}</g>;
+                       }
+                       return null;
+                     })()}
+                   </g>
+                 );
+              }
+
+              return (
+                <g key={card.uid} className={removeCard ? "cursor-pointer group" : ""} onClick={() => removeCard && removeCard(card.uid)} title={removeCard ? "클릭하여 삭제" : ""}>
+                  {/* Hover Hit Area */}
+                  {removeCard && <rect x={curX} y={10} width={beatWidth * card.length} height={130} fill="transparent" />}
+                  {removeCard && <rect x={curX+5} y={10} width={beatWidth * card.length - 10} height={130} fill="#fee2e2" className="opacity-0 group-hover:opacity-30 transition-opacity" rx="8" />}
+                  
+                  {renderEl}
+
+                  {/* 구음 표기 (동적 구음 반영) */}
+                  {card.vocal && getDynamicVocalArray(card).map((syl, i) => (
+                    <text key={`v-${i}`} x={curX + card.vocalPos[i] * beatWidth + 20} y={110} textAnchor="middle" fontSize="16" fill="#1e293b" fontWeight="bold" style={{pointerEvents:'none'}}>{syl}</text>
+                  ))}
+                  
+                  {/* 손 위치 표기 */}
+                  {card.hands && card.hands.map((hand, i) => (
+                    <text key={`h-${i}`} x={curX + card.handPos[i] * beatWidth + 20} y={130} textAnchor="middle" fontSize="14" fill="#64748b" fontWeight="bold" style={{pointerEvents:'none'}}>{hand}</text>
+                  ))}
+                  
+                  {/* 삭제 아이콘 (Hover 시 등장) */}
+                  {removeCard && (
+                    <g className="opacity-0 group-hover:opacity-100 transition-opacity" style={{pointerEvents:'none'}}>
+                      <circle cx={curX + (beatWidth*card.length)/2} cy={60} r={16} fill="#ef4444" opacity="0.9" />
+                      <path d={`M${curX + (beatWidth*card.length)/2 - 5},55 L${curX + (beatWidth*card.length)/2 + 5},65 M${curX + (beatWidth*card.length)/2 - 5},65 L${curX + (beatWidth*card.length)/2 + 5},55`} stroke="white" strokeWidth="2.5" />
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+          </div>
+          
+          {/* 재생 컨트롤 바 (오선보 바로 아래) */}
+          <div className="w-full max-w-[700px] flex flex-wrap items-center justify-between bg-gray-50 p-3 rounded-lg border border-gray-200">
+            <div className="flex items-center gap-4">
+              <button 
+                onClick={playRhythm} 
+                disabled={isPlaying || totalBeats === 0}
+                className={`px-6 py-2 rounded-full font-bold text-sm transition ${isPlaying || totalBeats === 0 ? 'bg-gray-300 text-gray-500' : 'bg-green-500 hover:bg-green-600 text-white shadow-md'}`}
+              >
+                {isPlaying ? '재생 중... 🎵' : '들어보기 ▶️'}
+              </button>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-gray-600 w-16">BPM: {bpm}</span>
+                <input type="range" min="60" max="160" value={bpm} onChange={(e) => setBpm(Number(e.target.value))} className="w-24 h-1.5 bg-gray-300 rounded-lg appearance-none cursor-pointer" />
+              </div>
+            </div>
+            
+            <div className="text-sm font-bold flex items-center">
+              <span className={totalBeats === 4 ? 'text-green-600' : 'text-blue-600'}>{totalBeats} / 4박</span>
+              {totalBeats > 0 && <button onClick={resetCards} className="ml-4 px-3 py-1 bg-red-50 text-red-600 rounded-md text-xs hover:bg-red-100 border border-red-100">지우기 🗑️</button>}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- 미니 악보 렌더러 (1단계 카드용) ---
+    const MiniScore = ({ pattern }) => {
+      const isRest = pattern.hits.length === 0;
+      const lines = [25, 33, 41, 49, 57]; 
+      
+      return (
+        <svg width="100" height="90" viewBox="0 0 100 90" className="mx-auto my-1">
+          {/* 손 위치 (상단) */}
+          {!isRest && pattern.hands && pattern.hands.map((hand, i) => (
+             <text key={`h-${i}`} x={20 + pattern.handPos[i] * 60} y={15} textAnchor="middle" fontSize="11" fill="#64748b" fontWeight="bold">{hand}</text>
+          ))}
+          
+          {/* 오선보 */}
+          {lines.map(y => <line key={y} x1="5" y1={y} x2="95" y2={y} stroke="#cbd5e1" strokeWidth="1" />)}
+          
+          {/* 구음 (하단) */}
+          {isRest ? (
+            <text x="50" y="80" textAnchor="middle" fontSize="13" fill="#1e293b" fontWeight="black">{pattern.vocal.join('')}</text>
+          ) : (
+            pattern.vocal.map((syl, i) => (
+              <text key={`v-${i}`} x={20 + pattern.vocalPos[i] * 60} y={80} textAnchor="middle" fontSize="13" fill="#1e293b" fontWeight="black">{syl}</text>
+            ))
+          )}
+
+          {isRest ? (
+            pattern.length === 1 ? (
+              <path d="M45,30 L52,40 L43,50 L50,57 C40,67 38,55 45,50" fill="none" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+            ) : pattern.length === 0.5 ? (
+              <g>
+                <circle cx="43" cy="37" r="3.5" fill="#64748b"/>
+                <path d="M45,37 a4,4 0 0,1 6,-2 c0,5 -5,10 -10,20" fill="none" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round"/>
+              </g>
+            ) : (
+              <rect x="42" y="41" width="16" height="8" fill="#64748b" />
+            )
+          ) : (
+            <g stroke="#3b82f6" fill="#3b82f6">
+              {pattern.hits.map((hit, idx) => {
+                const nx = 20 + hit * 60;
+                const ny = 37; // 1단계 카드 스네어 위치 (위에서 두 번째 칸)
+                return (
+                  <g key={idx}>
+                    {pattern.isFlam && idx === 0 && (() => {
+                      const gx = nx - 12;
+                      const gy = ny;
+                      const gStemX = gx + 3.5;
+                      const gStemY1 = gy;
+                      const gStemY2 = gy - 16;
+                      return (
+                        <g>
+                          <ellipse cx={gx} cy={gy} rx="3.5" ry="2" transform={`rotate(-25 ${gx} ${gy})`} />
+                          <line x1={gStemX} y1={gStemY1} x2={gStemX} y2={gStemY2} strokeWidth="1" />
+                          <path d={`M${gStemX},${gStemY2} Q${gStemX+4},${gStemY2+2} ${gStemX+3},${gStemY2+8}`} fill="none" strokeWidth="1" />
+                          <line x1={gStemX-3} y1={gStemY2+6} x2={gStemX+6} y2={gStemY2-1} strokeWidth="1" />
+                          <path d={`M${gx+2},${gy+3} Q${gx+6},${gy+8} ${nx-2},${ny+3}`} fill="none" strokeWidth="1" />
+                        </g>
+                      );
+                    })()}
+                    <ellipse cx={nx} cy={ny} rx="5.5" ry="3.5" transform={`rotate(-25 ${nx} ${ny})`} />
+                    <line x1={nx+4} y1={ny} x2={nx+4} y2={ny-20} strokeWidth="1.5" />
+                  </g>
+                );
+              })}
+              {pattern.id === 'p2' && <line x1="24" y1="21" x2="54" y2="21" strokeWidth="3" />}
+              {pattern.id === 'p3' && (
+                <g>
+                  <line x1="24" y1="21" x2="69" y2="21" strokeWidth="3" />
+                  <line x1="24" y1="27" x2="69" y2="27" strokeWidth="3" />
+                </g>
+              )}
+              {pattern.id === 'p4' && (
+                <g>
+                  <line x1="24" y1="21" x2="69" y2="21" strokeWidth="3" />
+                  <line x1="54" y1="27" x2="69" y2="27" strokeWidth="3" />
+                </g>
+              )}
+              {pattern.id === 'p5' && (
+                <g>
+                  <line x1="24" y1="21" x2="54" y2="21" strokeWidth="3" />
+                  <line x1="24" y1="27" x2="39" y2="27" strokeWidth="3" />
+                </g>
+              )}
+            </g>
+          )}
+        </svg>
+      );
+    };
+
+    // --- 메인 앱 컴포넌트 ---
+    function App() {
+      const [slots, setSlots] = useState([null, null, null, null]);
+      const [bpm, setBpm] = useState(100);
+      const [intentionId, setIntentionId] = useState(null);
+      
+      const [isPlaying, setIsPlaying] = useState(false);
+      const [playingIndex, setPlayingIndex] = useState(-1);
+
+      // 박자 계산
+      const totalBeats = slots.filter(s => s !== null).length;
+
+      const addCard = (pattern) => {
+        const emptyIdx = slots.findIndex(s => s === null);
+        if (emptyIdx === -1) {
+          alert('4박자 마디가 모두 찼습니다. 빈 공간을 만들려면 악보에서 음표를 삭제해주세요.');
+          return;
+        }
+
+        if (pattern.length === 2) {
+          if (emptyIdx > 2 || slots[emptyIdx + 1] !== null) {
+            alert('2박자 쉼표가 들어갈 연속된 빈 공간(2칸)이 부족합니다.');
+            return;
+          }
+        }
+
+        const newSlots = [...slots];
+        const newCard = {
+          uid: Date.now() + Math.random(),
+          ...pattern,
+          selectedInsts: pattern.hits.map(() => 'snare') 
+        };
+
+        newSlots[emptyIdx] = newCard;
+        if (pattern.length === 2) {
+          newSlots[emptyIdx + 1] = { isExtension: true, parentUid: newCard.uid };
+        }
+
+        setSlots(newSlots);
+      };
+
+      const removeCard = (uid) => {
+        setSlots(slots.map(s => {
+          if (s && s.uid === uid) return null;
+          if (s && s.parentUid === uid) return null;
+          return s;
+        }));
+      };
+
+      const resetCards = () => {
+        if(confirm('모든 카드를 지우고 처음부터 다시 만들까요?')) {
+          setSlots([null, null, null, null]);
+          setIntentionId(null);
+        }
+      };
+
+      // 고급 악기 변경 (타격별)
+      const changeStrokeInst = (uid, strokeIdx, instId) => {
+         setSlots(slots.map(s => {
+          if (s && s.uid === uid) {
+            const newInsts = [...s.selectedInsts];
+            newInsts[strokeIdx] = instId;
+            return { ...s, selectedInsts: newInsts };
+          }
+          return s;
+        }));
+      };
+
+      // 재생 로직
+      const playRhythm = () => {
+        if (totalBeats === 0) return;
+        synth.resume();
+        setIsPlaying(true);
+
+        const beatDuration = 60 / bpm; // 1박의 길이(초)
+        const startTime = synth.ctx.currentTime + 0.1;
+        
+        slots.forEach((slot, idx) => {
+          if (!slot || slot.isExtension) return;
+
+          const uiDelay = (idx * beatDuration + 0.1) * 1000;
+          setTimeout(() => setPlayingIndex(idx), uiDelay);
+
+          slot.hits.forEach((hitOffset, hitIdx) => {
+            const inst = slot.selectedInsts[hitIdx];
+            if (inst !== 'none') {
+              const playTime = startTime + (idx + hitOffset) * beatDuration;
+              if (slot.isFlam && hitIdx === 0) {
+                synth.play(inst, playTime - 0.07); // 장식음과 메인음 분리
+              }
+              synth.play(inst, playTime);
+            }
+          });
+        });
+
+        setTimeout(() => {
+          setIsPlaying(false);
+          setPlayingIndex(-1);
+        }, (4 * beatDuration + 0.2) * 1000);
+      };
+
+
+
+      return (
+        <div className="max-w-4xl mx-auto p-4 pb-20">
+          <header className="text-center space-y-4 mb-8 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+            <h1 className="text-3xl font-extrabold text-gray-800 tracking-tight">🥁 드럼 필인 연구소</h1>
+            <h2 className="text-xl font-bold text-blue-600">드럼 연주와 필인 만들기 수업</h2>
+            <div className="mt-4 bg-blue-50/70 p-5 rounded-xl border border-blue-200 text-left md:text-center shadow-inner">
+              <h3 className="font-bold text-blue-800 text-lg mb-2">🎯 오늘의 미션 : DAY6 '예뻤어' 16마디 필인 완성하기</h3>
+              <p className="text-gray-700 leading-relaxed text-sm">
+                <span className="font-bold">"너 생각이 나 말해보는 거야~ (16마디 빈칸) ~ 예뻤어!"</span><br/>
+                곡의 감정이 절정으로 고조되며 후렴구로 넘어가는 16마디 파트가 비어있습니다. <br/>
+                곡의 흐름에 가장 잘 어울리는 나만의 4박자 드럼 필인을 작곡하고 직접 연주해 보세요!
+              </p>
+            </div>
+          </header>
+
+          <DrumScore 
+            slots={slots} 
+            playingIndex={playingIndex} 
+            removeCard={removeCard} 
+            playRhythm={playRhythm}
+            isPlaying={isPlaying}
+            bpm={bpm}
+            setBpm={setBpm}
+            totalBeats={totalBeats}
+            resetCards={resetCards}
+          />
+
+          {/* 작곡 꿀팁 얻기 (비필수 선택 사항) */}
+          <section className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-6">
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-gray-800">💡 [선택] 어떤 느낌의 필인을 만들고 싶나요?</h2>
+              <p className="text-sm text-gray-500">만들고 싶은 필인의 목적을 골라보세요. 멋지게 구성할 수 있는 꿀팁을 알려드립니다!</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
+              {INTENTIONS.map(intent => (
+                <button 
+                  key={intent.id}
+                  onClick={() => setIntentionId(intentionId === intent.id ? null : intent.id)}
+                  className={`p-4 rounded-xl text-left font-bold transition border ${intentionId === intent.id ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-sm' : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'}`}
+                >
+                  {intent.text}
+                </button>
+              ))}
+            </div>
+            {intentionId && (
+              <div className="bg-blue-600 text-white p-5 rounded-xl shadow-md animate-fade-in">
+                <div className="text-base leading-relaxed font-medium">{INTENTIONS.find(i=>i.id===intentionId).recommend}</div>
+              </div>
+            )}
+          </section>
+
+          {/* 1단계: 리듬 패턴 고르기 (상시 활성화) */}
+          <section className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-6">
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-gray-800">1단계: 리듬 패턴 고르기 📝</h2>
+              <p className="text-sm text-gray-500">아래 카드를 눌러 4박자를 채우세요. 지우려면 악보 위의 음표를 <span className="font-bold text-red-500">직접 클릭</span>하세요!</p>
+            </div>
+            <div className="flex flex-wrap gap-2 mb-2">
+              {[...RHYTHM_PATTERNS.basic, ...RHYTHM_PATTERNS.rest].map(p => (
+                <button key={p.id} onClick={()=>addCard(p)} className="rhythm-card bg-gray-50 hover:bg-blue-50 border border-gray-200 p-2 rounded-xl text-center flex-1 min-w-[100px] shadow-sm">
+                  <MiniScore pattern={p} />
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* 2단계: 악기 선택하기 (리듬 4박자 채우면 활성화) */}
+          <section className={`bg-white p-6 rounded-2xl shadow-sm border border-gray-100 transition-all duration-300 mb-6 ${totalBeats < 4 ? 'opacity-40 pointer-events-none' : ''}`}>
+            <h2 className="text-xl font-bold text-gray-800 mb-2">2단계: 악기 선택하기 🥁</h2>
+            <p className="text-sm text-gray-500 mb-6">각 리듬 카드에 어떤 드럼 소리를 입힐지 선택하세요.</p>
+            {totalBeats < 4 ? (
+              <div className="text-center text-gray-400 text-sm py-4 font-bold">먼저 1단계에서 4박자 리듬을 완성해주세요.</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map(idx => {
+                   const c = slots[idx];
+                   if (!c || c.isExtension) return null;
+                   const colSpanClass = c.length === 2 ? "col-span-1 sm:col-span-2 md:col-span-2" : "col-span-1";
+                   return (
+                     <div key={c.uid} className={`bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col ${colSpanClass}`}>
+                       <div className="text-sm font-bold text-blue-600 mb-3 border-b border-gray-100 pb-2 text-center">{idx + 1}박: {getDynamicVocalArray(c).join('') || '쉼표'}</div>
+                       {c.hits.length === 0 ? <div className="text-xs text-gray-400 my-auto text-center font-medium py-4">소리 없음</div> : (
+                         <div className="flex flex-col gap-2">
+                           {c.hits.map((hit, hitIdx) => (
+                             <div key={hitIdx} className="flex flex-col gap-1">
+                               <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">{getDynamicVocalArray(c)[hitIdx]} ({c.hands[hitIdx]})</div>
+                               <select value={c.selectedInsts[hitIdx]} onChange={(e) => changeStrokeInst(c.uid, hitIdx, e.target.value)} className="w-full bg-gray-50 border border-gray-200 rounded-md p-1.5 text-xs font-bold outline-none focus:border-blue-500 focus:bg-white transition-colors">
+                                 {INSTRUMENTS.map(inst => <option key={inst.id} value={inst.id}>{inst.name}</option>)}
+                               </select>
+                             </div>
+                           ))}
+                         </div>
+                       )}
+                     </div>
+                   );
+                })}
+              </div>
+            )}
+          </section>
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
